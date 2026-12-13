@@ -15,9 +15,16 @@
 
     @vite(['resources/css/app.css'])
 </head>
-<body class="min-h-dvh bg-ink-50 text-ink-800 font-sans">
+{{-- An app shell rather than a scrolling page: header, a scrolling middle,
+     and the tab bar, stacked in a column exactly the height of the screen.
 
-    <header class="sticky top-0 z-30 bg-linear-to-br from-brand-600 to-brand-700 text-white shadow-sm">
+     The tab bar used to be position: fixed. iOS Safari repeatedly drew it
+     stranded mid-screen — after the keyboard closed, after scrolling, even
+     on top of an open dialog, which no layout can produce. Nothing here is
+     fixed now, so there is nothing for Safari to misplace. --}}
+<body class="flex h-dvh flex-col overflow-hidden bg-ink-50 text-ink-800 font-sans">
+
+    <header class="z-30 shrink-0 bg-linear-to-br from-brand-600 to-brand-700 text-white shadow-sm">
         <div class="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
             <a href="{{ route('home') }}" class="flex shrink-0 items-center gap-2.5">
                 <span class="grid size-9 place-items-center overflow-hidden rounded-lg bg-white shadow-sm">
@@ -53,6 +60,7 @@
         </div>
     </header>
 
+    <div data-scroll class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
     @if (session('status'))
         <div class="mx-auto max-w-3xl px-4 pt-4">
             <p class="rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm font-medium text-brand-800">
@@ -61,13 +69,14 @@
         </div>
     @endif
 
-    {{-- Bottom padding clears the fixed tab bar plus the iOS home indicator. --}}
-    <main class="mx-auto max-w-3xl px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
+    <main class="mx-auto max-w-3xl px-4 pt-4 pb-8">
         @yield('content')
     </main>
+    </div>
 
-    <nav class="fixed inset-x-0 bottom-0 z-30 border-t border-ink-200 bg-white/95 backdrop-blur
-                pb-[env(safe-area-inset-bottom)]">
+    {{-- The bottom of the column, not a floating layer. Padding clears the
+         iOS home indicator. --}}
+    <nav class="z-30 shrink-0 border-t border-ink-200 bg-white pb-[env(safe-area-inset-bottom)]">
         <div class="mx-auto grid max-w-3xl grid-cols-5">
             @php
                 $tabs = [
@@ -94,42 +103,6 @@
             @endforeach
         </div>
     </nav>
-
-    {{-- iOS Safari can leave a fixed element where it was positioned against
-         an older viewport: after the keyboard closes, or when the app comes
-         back from the background, the tab bar was seen stranded mid-screen
-         until the phone was turned, which forces a fresh layout. This forces
-         the same fresh layout at each of those moments instead. --}}
-    <script>
-    (() => {
-        const nav = document.querySelector('body > nav');
-        if (!nav) return;
-
-        let queued = false;
-        const relayout = () => {
-            if (queued) return;
-            queued = true;
-            requestAnimationFrame(() => {
-                queued = false;
-                nav.style.display = 'none';
-                void nav.offsetHeight;
-                nav.style.display = '';
-            });
-        };
-
-        // The keyboard closing shows up as the visual viewport growing back.
-        window.visualViewport?.addEventListener('resize', relayout);
-        window.addEventListener('orientationchange', relayout);
-        // Restored from the back-forward cache, or the app brought back.
-        window.addEventListener('pageshow', relayout);
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') relayout();
-        });
-        // A field losing focus is the keyboard going away; it settles a
-        // moment later, so check again once it has.
-        document.addEventListener('focusout', () => { relayout(); setTimeout(relayout, 350); });
-    })();
-    </script>
 
     @stack('scripts')
 </body>

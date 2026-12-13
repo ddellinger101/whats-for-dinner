@@ -235,7 +235,7 @@ function showSummary(summary) {
             h('a', { href: cfg.urls.pantry, class: `${buttonClass.secondary} grid place-items-center` }, 'See the pantry'),
         ),
     );
-    window.scrollTo({ top: 0 });
+    document.querySelector('[data-scroll]')?.scrollTo({ top: 0 });
 }
 
 root.querySelector('[data-discard]')?.addEventListener('click', () => {

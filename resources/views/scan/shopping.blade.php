@@ -42,8 +42,9 @@
             <ul data-remaining class="mt-1.5 divide-y divide-ink-100 rounded-2xl border border-ink-200 bg-white shadow-sm empty:hidden"></ul>
         </section>
 
-        {{-- Above the tab bar, always in reach of a thumb. --}}
-        <div class="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 mt-6">
+        {{-- Pinned to the bottom of the scrolling area, just above the tab
+             bar, always in reach of a thumb. --}}
+        <div class="sticky bottom-3 z-20 mt-6">
             <button type="button" data-done disabled
                     class="min-h-tap w-full rounded-xl bg-brand-600 px-5 font-semibold text-white shadow-lg transition
                            hover:bg-brand-700 active:scale-95 disabled:bg-ink-300 disabled:shadow-none">

@@ -175,16 +175,16 @@
     const today = document.getElementById('today');
     if (!today) return;
 
-    // The header is sticky, so scrolling the card flush to the top puts its
-    // date underneath it.
-    const header = document.querySelector('header');
-    const offset = (header?.offsetHeight ?? 0) + 8;
+    // The page scrolls inside the app shell, below the header, so only a
+    // little breathing room is needed above the card.
+    const scroller = document.querySelector('[data-scroll]');
+    if (!scroller) return;
 
-    const top = today.getBoundingClientRect().top + window.scrollY - offset;
+    const top = today.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 8;
 
     // Instant, not smooth: this is where the page should have opened, and
     // animating it makes a correct starting position look like a glitch.
-    window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+    scroller.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
 })();
 </script>
 @endpush

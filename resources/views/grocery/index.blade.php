@@ -115,7 +115,7 @@
 
     {{-- Shown only if a change the screen already made could not be saved. --}}
     <p data-toast hidden role="status"
-       class="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-sm rounded-xl
+       class="fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-sm rounded-xl
               bg-ink-900 px-4 py-3 text-center text-sm font-medium text-white shadow-xl"></p>
 @endsection
 
