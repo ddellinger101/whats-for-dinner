@@ -90,7 +90,7 @@ class GroceryController extends Controller
             ->all();
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request): RedirectResponse|JsonResponse
     {
         $validated = $request->validate([
             'item_name' => ['required', 'string', 'max:120'],
@@ -99,13 +99,17 @@ class GroceryController extends Controller
             'aisle' => ['nullable', 'string', 'in:'.implode(',', array_column(GroceryAisle::cases(), 'value'))],
         ]);
 
-        $this->grocery->addManual(
+        $item = $this->grocery->addManual(
             trim($validated['item_name']),
             $validated['quantity'] ?? null,
             $validated['unit'] ?? null,
             null,
             filled($validated['aisle'] ?? null) ? GroceryAisle::from($validated['aisle']) : null,
         );
+
+        if ($request->wantsJson()) {
+            return $this->rowResponse($item);
+        }
 
         return back()->with('status', 'Added to the list.');
     }
@@ -119,7 +123,7 @@ class GroceryController extends Controller
      * pantry while the meals still only consume two. The remainder then ages
      * into "use these up" on its own, which is the point.
      */
-    public function updateQuantity(Request $request, GroceryListItem $item): RedirectResponse
+    public function updateQuantity(Request $request, GroceryListItem $item): RedirectResponse|JsonResponse
     {
         $validated = $request->validate([
             'quantity' => ['nullable', 'numeric', 'min:0', 'max:10000'],
@@ -143,6 +147,10 @@ class GroceryController extends Controller
             $this->inventory->adjustBy($item->ingredient, ($after ?? 0) - ($before ?? 0), $item->unit);
         }
 
+        if ($request->wantsJson()) {
+            return $this->rowResponse($item);
+        }
+
         return back()->with('status', 'Quantity updated.');
     }
 
@@ -150,13 +158,17 @@ class GroceryController extends Controller
      * Correcting an item's aisle also teaches the guesser, since it looks at
      * what the same name was last filed under.
      */
-    public function setAisle(Request $request, GroceryListItem $item): RedirectResponse
+    public function setAisle(Request $request, GroceryListItem $item): RedirectResponse|JsonResponse
     {
         $validated = $request->validate([
             'aisle' => ['required', 'string', 'in:'.implode(',', array_column(GroceryAisle::cases(), 'value'))],
         ]);
 
         $item->update(['aisle' => GroceryAisle::from($validated['aisle'])]);
+
+        if ($request->wantsJson()) {
+            return $this->rowResponse($item);
+        }
 
         return back()->with('status', "{$item->item_name} moved to {$item->aisle->label()}.");
     }
@@ -183,22 +195,22 @@ class GroceryController extends Controller
                 ->delay(now()->addSeconds(SettleGroceryPurchase::DELAY_SECONDS));
         }
 
-        // The page does not reload for a tick, so it asks for the counts it
-        // cannot work out on its own.
+        // The page does not reload for a tick. It sends back the row as it now
+        // stands, since a bought row drops the aisle options from its menu.
         if ($request->wantsJson()) {
-            return response()->json([
-                'purchased' => $nowPurchased,
-                'needed' => GroceryListItem::needed()->count(),
-                'inCart' => GroceryListItem::where('status', GroceryItemStatus::Purchased->value)->count(),
-            ]);
+            return $this->rowResponse($item, ['purchased' => $nowPurchased]);
         }
 
         return back();
     }
 
-    public function destroy(GroceryListItem $item): RedirectResponse
+    public function destroy(Request $request, GroceryListItem $item): RedirectResponse|JsonResponse
     {
         $item->delete();
+
+        if ($request->wantsJson()) {
+            return response()->json($this->counts());
+        }
 
         return back()->with('status', 'Removed.');
     }
@@ -207,9 +219,13 @@ class GroceryController extends Controller
      * Spec 5: toggle an ingredient's "have stock" flag straight from the list.
      * Flagging it also takes it off this list, which is the point of the flag.
      */
-    public function markStocked(GroceryListItem $item): RedirectResponse
+    public function markStocked(Request $request, GroceryListItem $item): RedirectResponse|JsonResponse
     {
         if (! $item->ingredient_id) {
+            if ($request->wantsJson()) {
+                return response()->json(['message' => 'Only recipe ingredients can be marked as in stock.'], 422);
+            }
+
             return back()->withErrors(['item' => 'Only recipe ingredients can be marked as in stock.']);
         }
 
@@ -221,13 +237,55 @@ class GroceryController extends Controller
         $name = $item->item_name;
         $item->delete();
 
+        if ($request->wantsJson()) {
+            return response()->json($this->counts());
+        }
+
         return back()->with('status', "{$name} marked as already in stock.");
     }
 
-    public function clearPurchased(): RedirectResponse
+    public function clearPurchased(Request $request): RedirectResponse|JsonResponse
     {
         $count = GroceryListItem::where('status', GroceryItemStatus::Purchased->value)->delete();
 
+        if ($request->wantsJson()) {
+            return response()->json($this->counts());
+        }
+
         return back()->with('status', "Cleared {$count} purchased ".str('item')->plural($count).'.');
+    }
+
+    /**
+     * What the list screen needs after changing one row without reloading:
+     * the row redrawn by the same partial the page uses, so nothing about it
+     * has to be reproduced in the script, and the aisle it is filed under.
+     *
+     * @param  array<string, mixed>  $extra
+     */
+    private function rowResponse(GroceryListItem $item, array $extra = []): JsonResponse
+    {
+        $item->refresh()->load('sources.mealComponent.recipe', 'sources.mealComponent.simpleItem', 'ingredient');
+
+        return response()->json([
+            'id' => $item->id,
+            'aisle' => ($item->aisle ?? GroceryAisle::Other)->value,
+            'html' => view('grocery._row', [
+                'item' => $item,
+                'allAisles' => GroceryAisle::inShoppingOrder(),
+            ])->render(),
+            ...$this->counts(),
+            ...$extra,
+        ]);
+    }
+
+    /**
+     * @return array{needed: int, inCart: int}
+     */
+    private function counts(): array
+    {
+        return [
+            'needed' => GroceryListItem::needed()->count(),
+            'inCart' => GroceryListItem::where('status', GroceryItemStatus::Purchased->value)->count(),
+        ];
     }
 }

@@ -4,7 +4,7 @@
 @section('heading', 'Grocery List')
 
 @section('content')
-    <form method="POST" action="{{ route('grocery.store') }}" class="space-y-2">
+    <form method="POST" action="{{ route('grocery.store') }}" class="space-y-2" data-async="add">
         @csrf
         <div class="flex gap-2">
             {{-- Autofill draws on everything ever on the list, plus every known
@@ -58,246 +58,57 @@
         <p class="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{{ $errors->first() }}</p>
     @endif
 
+    {{-- Everything below is always rendered and shown or hidden, rather than
+         left out when empty: the page no longer reloads after each change, so
+         the script has to be able to bring back what the server left out. --}}
     <div class="mt-4 flex items-baseline gap-2 px-1">
         <span data-needed-count class="text-sm font-semibold text-ink-900">{{ $neededCount }} to buy</span>
-        @if ($purchasedCount > 0)
-            <span data-cart-count class="text-sm text-ink-400">{{ $purchasedCount }} in the cart</span>
-            <form method="POST" action="{{ route('grocery.clear') }}" class="ml-auto">
-                @csrf
-                <button type="submit" class="text-xs font-medium text-ink-400 hover:text-red-600">
-                    Clear bought
-                </button>
-            </form>
-        @endif
+        <span data-cart-count class="text-sm text-ink-400" @if ($purchasedCount === 0) hidden @endif>
+            {{ $purchasedCount }} in the cart
+        </span>
+        <form method="POST" action="{{ route('grocery.clear') }}" class="ml-auto" data-async="clear"
+              @if ($purchasedCount === 0) hidden @endif>
+            @csrf
+            <button type="submit" class="text-xs font-medium text-ink-400 hover:text-red-600">
+                Clear bought
+            </button>
+        </form>
     </div>
 
-    @if ($aisles->isEmpty())
-        <p class="mt-2 rounded-xl border border-dashed border-ink-200 px-4 py-8 text-center text-sm text-ink-600">
-            Nothing on the list. Items appear here as you plan meals.
-        </p>
-    @endif
+    <p data-empty @if ($aisles->isNotEmpty()) hidden @endif
+       class="mt-2 rounded-xl border border-dashed border-ink-200 px-4 py-8 text-center text-sm text-ink-600">
+        Nothing on the list. Items appear here as you plan meals.
+    </p>
+
+    {{-- Something just typed in waits here until the server says which aisle
+         it belongs in — a fraction of a second, but long enough that it
+         should be on screen rather than nowhere. --}}
+    <ul data-pending-list class="mt-4 divide-y divide-ink-100 rounded-2xl border border-dashed border-ink-200
+                                 bg-white empty:hidden"></ul>
 
     {{-- One section per aisle, in the order a shop is walked. Empty sections
          are dropped by the controller rather than rendered and hidden. --}}
-    @foreach ($aisles as $section)
-        <section class="mt-4">
-            <h2 class="px-1 text-xs font-semibold uppercase tracking-wide text-ink-400">
-                {{ $section['aisle']->label() }}
-                <span class="font-normal normal-case tracking-normal">
-                    &middot; {{ $section['items']->count() }}
-                </span>
-            </h2>
+    <div data-aisles>
+        @foreach ($aisles as $section)
+            @include('grocery._section', [
+                'value' => $section['aisle']->value,
+                'label' => $section['aisle']->label(),
+                'items' => $section['items'],
+                'allAisles' => $allAisles,
+            ])
+        @endforeach
+    </div>
 
-            {{-- No overflow-hidden: the aisle menu below is absolutely
-                 positioned, and an overflow container clips it no matter what
-                 z-index it carries. The corners are rounded on the end rows
-                 instead, which is what the clipping was for. --}}
-            <ul class="mt-1.5 divide-y divide-ink-100 rounded-2xl border border-ink-200 bg-white shadow-sm">
-                @foreach ($section['items'] as $item)
-                    @php $bought = $item->status === \App\Enums\GroceryItemStatus::Purchased; @endphp
-                    {{-- data-bought drives the row's whole appearance, so the
-                         script can flip one attribute and let CSS do the rest
-                         rather than reaching into half a dozen elements. --}}
-                    <li data-item data-bought="{{ $bought ? 'true' : 'false' }}"
-                        class="group/row flex items-center gap-2 px-3 py-2 first:rounded-t-2xl last:rounded-b-2xl
-                               data-[bought=true]:bg-ink-50/60">
-                        <form method="POST" action="{{ route('grocery.toggle', $item) }}" class="shrink-0"
-                              data-toggle>
-                            @csrf
-                            <button type="submit"
-                                    class="grid size-tap place-items-center rounded-lg text-ink-300 transition
-                                           hover:bg-ink-100 hover:text-brand-600
-                                           group-data-[bought=true]/row:text-brand-600"
-                                    aria-label="Mark as bought or put back: {{ $item->item_name }}">
-                                <span class="grid size-6 place-items-center rounded-md border-2 border-current
-                                             text-white group-data-[bought=true]/row:border-brand-600
-                                             group-data-[bought=true]/row:bg-brand-600">
-                                    <svg class="size-4 opacity-0 transition-opacity
-                                                group-data-[bought=true]/row:opacity-100"
-                                         viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                         stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="m5 12 5 5L20 7"/>
-                                    </svg>
-                                </span>
-                            </button>
-                        </form>
+    <template id="grocery-section-template">
+        @include('grocery._section', ['value' => '', 'label' => '', 'items' => collect(), 'allAisles' => $allAisles])
+    </template>
 
-                        @php
-                            $amount = $item->quantity === null
-                                ? null
-                                : trim(rtrim(rtrim(number_format((float) $item->quantity, 2), '0'), '.')
-                                    .' '.($item->unit ?? ''));
-                        @endphp
+    <script type="application/json" id="grocery-aisle-data">@json(collect($allAisles)->map(fn ($a) => ['value' => $a->value, 'label' => $a->label()])->values())</script>
 
-                        <div class="min-w-0 flex-1">
-                            {{-- The name has the whole line to itself. It is
-                                 what you are scanning for in a shop, and it was
-                                 sharing the row with the amount and three
-                                 icons, leaving it a third of the width. --}}
-                            <p class="truncate text-sm font-medium text-ink-900
-                                      group-data-[bought=true]/row:text-ink-400
-                                      group-data-[bought=true]/row:line-through">
-                                {{ $item->item_name }}
-                            </p>
-
-                            <div class="flex items-baseline gap-x-2 text-xs text-ink-400">
-                                {{-- The amount is still the control: the shop
-                                     sells what it sells, and changing it here
-                                     is the whole point of the line. Demoted to
-                                     the second line, not demoted in function. --}}
-                                <details class="relative shrink-0">
-                                    <summary class="-ml-1 cursor-pointer list-none rounded px-1 py-0.5 font-medium
-                                                    text-ink-600 transition hover:bg-ink-100
-                                                    group-data-[bought=true]/row:text-ink-400"
-                                             aria-label="Change how much {{ $item->item_name }} to buy">
-                                        {{ $amount ?? '+ amount' }}
-                                    </summary>
-                                    <div class="absolute left-0 z-30 mt-1 w-60 rounded-xl border border-ink-200
-                                                bg-white p-3 text-left shadow-xl">
-                                        <form method="POST" action="{{ route('grocery.quantity', $item) }}">
-                                            @csrf
-                                            <p class="text-xs text-ink-600">How much are you buying?</p>
-                                            <div class="mt-1.5 flex gap-2">
-                                                <input type="text" name="quantity" inputmode="decimal"
-                                                       value="{{ $item->quantity === null ? '' : rtrim(rtrim(number_format((float) $item->quantity, 2), '0'), '.') }}"
-                                                       class="min-h-9 w-20 rounded-lg border border-ink-200 px-2 text-sm
-                                                              outline-none focus:border-brand-500">
-                                                <input type="text" name="unit" value="{{ $item->unit }}"
-                                                       placeholder="unit" maxlength="20"
-                                                       class="min-h-9 w-20 rounded-lg border border-ink-200 px-2 text-sm
-                                                              outline-none focus:border-brand-500">
-                                            </div>
-                                            @if ($item->planned_quantity !== null)
-                                                <p class="mt-1.5 text-xs text-ink-400">
-                                                    This week&rsquo;s meals need
-                                                    {{ rtrim(rtrim(number_format((float) $item->planned_quantity, 2), '0'), '.') }}{{ $item->unit ? ' '.$item->unit : '' }}.
-                                                    Anything over goes to the pantry.
-                                                </p>
-                                            @endif
-                                            <button type="submit"
-                                                    class="mt-2 min-h-9 w-full rounded-lg bg-brand-600 px-3 text-sm
-                                                           font-semibold text-white transition hover:bg-brand-700">
-                                                Save
-                                            </button>
-                                        </form>
-                                    </div>
-                                </details>
-
-                                {{-- Truncated to keep the row one line, but
-                                     expandable in place: "for Chicken Piccata
-                                     and Chicken C…" tells you less than the
-                                     space it takes. Opening lets it wrap
-                                     rather than sending you elsewhere.
-
-                                     The toggle is removed by the script below
-                                     on any line that fits anyway, so most rows
-                                     carry no plus sign at all. --}}
-                                <details class="group min-w-0 flex-1" data-reason>
-                                    <summary class="flex list-none items-baseline gap-1">
-                                        <span class="min-w-0 truncate group-open:whitespace-normal">
-                                            @if ($item->isOverBought())
-                                                {{-- Named so the extra reads as a
-                                                     deliberate buy rather than a
-                                                     mistake. --}}
-                                                <span class="text-leaf-600">
-                                                    {{ rtrim(rtrim(number_format((float) $item->planned_quantity, 2), '0'), '.') }} for this week,
-                                                    rest to the pantry
-                                                </span>
-                                            @elseif ($reason = $item->reasonLabel())
-                                                {{-- One line can be buying for
-                                                     several meals, so it says how
-                                                     many rather than naming only
-                                                     the first. --}}
-                                                {{ $reason }}
-                                            @else
-                                                {{ $item->source->label() }}
-                                            @endif
-                                        </span>
-                                        {{-- Shown by default and hidden by the
-                                             script for lines that fit, rather
-                                             than the other way round: if the
-                                             script never runs, every line can
-                                             still be opened. --}}
-                                        <span data-reason-toggle
-                                              class="shrink-0 cursor-pointer select-none px-1 font-semibold
-                                                     leading-none text-ink-300 transition hover:text-brand-600"
-                                              aria-hidden="true">
-                                            <span class="group-open:hidden">+</span>
-                                            <span class="hidden group-open:inline">&minus;</span>
-                                        </span>
-                                    </summary>
-                                </details>
-                            </div>
-                        </div>
-
-                        {{-- One menu rather than three icons. Three tap targets
-                             at 44px each, with their gaps, took a third of a
-                             phone's width away from the name — and ticking the
-                             box is the only thing done at any speed in a shop.
-                             The rest are occasional, and an extra tap for them
-                             buys back the room to read what you are buying. --}}
-                        <details class="relative shrink-0">
-                            <summary class="grid size-tap cursor-pointer list-none place-items-center rounded-lg
-                                            text-ink-300 transition hover:bg-ink-100 hover:text-brand-600"
-                                     aria-label="More for {{ $item->item_name }}">
-                                <svg class="size-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                                    <circle cx="12" cy="5" r="1.75"/><circle cx="12" cy="12" r="1.75"/>
-                                    <circle cx="12" cy="19" r="1.75"/>
-                                </svg>
-                            </summary>
-                            <div data-menu
-                                 class="absolute right-0 z-30 mt-1 max-h-80 w-52 overflow-y-auto rounded-xl
-                                        border border-ink-200 bg-white p-1.5 shadow-xl">
-                                @unless ($bought)
-                                    @if ($item->ingredient_id)
-                                        {{-- Spec 5: flag stock straight from the list. --}}
-                                        <form method="POST" action="{{ route('grocery.stocked', $item) }}">
-                                            @csrf
-                                            <button type="submit"
-                                                    class="block w-full rounded-lg px-3 py-2 text-left text-sm
-                                                           text-ink-700 transition hover:bg-ink-100">
-                                                Already have it
-                                            </button>
-                                        </form>
-                                    @endif
-
-                                    {{-- Re-filing an item also teaches the guesser,
-                                         which looks at what this name was last
-                                         filed under. --}}
-                                    <p class="mt-1 border-t border-ink-100 px-3 pb-1 pt-2 text-[11px] font-semibold
-                                              uppercase tracking-wide text-ink-400">Aisle</p>
-                                    @foreach ($allAisles as $aisle)
-                                        <form method="POST" action="{{ route('grocery.aisle', $item) }}">
-                                            @csrf
-                                            <input type="hidden" name="aisle" value="{{ $aisle->value }}">
-                                            <button type="submit"
-                                                    class="block w-full rounded-lg px-3 py-2 text-left text-sm transition
-                                                           {{ ($item->aisle ?? \App\Enums\GroceryAisle::Other) === $aisle
-                                                               ? 'bg-brand-50 font-medium text-brand-700'
-                                                               : 'text-ink-700 hover:bg-ink-100' }}">
-                                                {{ $aisle->label() }}
-                                            </button>
-                                        </form>
-                                    @endforeach
-                                @endunless
-
-                                <form method="POST" action="{{ route('grocery.destroy', $item) }}"
-                                      class="{{ $bought ? '' : 'mt-1 border-t border-ink-100 pt-1' }}">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button type="submit"
-                                            class="block w-full rounded-lg px-3 py-2 text-left text-sm text-ink-700
-                                                   transition hover:bg-red-50 hover:text-red-600">
-                                        Remove from list
-                                    </button>
-                                </form>
-                            </div>
-                        </details>
-                    </li>
-                @endforeach
-            </ul>
-        </section>
-    @endforeach
+    {{-- Shown only if a change the screen already made could not be saved. --}}
+    <p data-toast hidden role="status"
+       class="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-sm rounded-xl
+              bg-ink-900 px-4 py-3 text-center text-sm font-medium text-white shadow-xl"></p>
 @endsection
 
 @push('scripts')
@@ -310,6 +121,12 @@
 
     let names = [];
     try { names = JSON.parse(dataEl.textContent) || []; } catch { return; }
+
+    // Something added without a reload should autofill next time too.
+    document.addEventListener('grocery:added', (e) => {
+        const name = e.detail;
+        if (!names.some((n) => n.toLowerCase() === name.toLowerCase())) names.push(name);
+    });
 
     let active = -1;
     let shown = [];
@@ -394,14 +211,17 @@
 // Only offer to expand a detail line that is actually cut off. Most of them
 // fit, and a plus sign on every row would be noise on the screen this was
 // meant to declutter.
-(() => {
+//
+// Exposed because rows now arrive after the page has loaded, and each new one
+// needs measuring too.
+window.groceryReasons = (() => {
     const fits = (details) => {
         const text = details.querySelector('summary > span');
         return text ? text.scrollWidth <= text.clientWidth + 1 : true;
     };
 
-    const sync = () => {
-        for (const details of document.querySelectorAll('[data-reason]')) {
+    const sync = (scope = document) => {
+        for (const details of scope.querySelectorAll('[data-reason]')) {
             const toggle = details.querySelector('[data-reason-toggle]');
             if (!toggle) continue;
 
@@ -418,55 +238,236 @@
 
     sync();
     // Rotating the phone changes what fits.
-    window.addEventListener('resize', sync);
+    window.addEventListener('resize', () => sync());
+
+    return sync;
 })();
 
-// Ticking something off should feel like ticking something off. The row used
-// to post a form and wait for a whole page to come back, which in a shop on a
-// phone is a visible pause on the one action you do dozens of times.
+// Every change on this screen happens on screen first and is saved afterwards.
 //
-// The row flips immediately and the request follows. The server no longer
-// stocks the pantry inside that request either — it queues it half a minute
-// out — so there is nothing slow left on the far side to wait for.
+// Each one used to post a form, wait for a redirect, and then wait again for
+// the whole list to be rebuilt — repeaters synced, every line reloaded, and
+// the autofill list of everything ever bought sent down again — all to show a
+// change already known the moment the button was pressed. In a shop on a
+// phone that was a visible pause on every tap.
+//
+// Requests go out one at a time, in the order they were made, so "add, then
+// remove" can never reach the server as "remove, then add". When one fails
+// the page reloads rather than carrying on with a screen that claims
+// something that did not happen.
 (() => {
-    const counts = {
-        needed: document.querySelector('[data-needed-count]'),
-        inCart: document.querySelector('[data-cart-count]'),
+    const aislesEl = document.querySelector('[data-aisles]');
+    const pendingList = document.querySelector('[data-pending-list]');
+    const sectionTemplate = document.getElementById('grocery-section-template');
+    const aisleData = document.getElementById('grocery-aisle-data');
+    if (!aislesEl || !pendingList || !sectionTemplate || !aisleData) return;
+
+    const order = JSON.parse(aisleData.textContent);
+    const neededEl = document.querySelector('[data-needed-count]');
+    const cartEl = document.querySelector('[data-cart-count]');
+    const clearForm = document.querySelector('form[data-async="clear"]');
+    const emptyEl = document.querySelector('[data-empty]');
+    const toast = document.querySelector('[data-toast]');
+
+    // ---------------------------------------------------------------- saving
+
+    let chain = Promise.resolve();
+    // Rows with a request still out. A row is only redrawn from the server's
+    // copy once its last request is back, or an early reply would undo a
+    // later tap that is still on its way.
+    const inFlight = new Map();
+
+    const fail = (message = 'That didn’t save. Reloading the list…') => {
+        toast.textContent = message;
+        toast.hidden = false;
+        setTimeout(() => location.reload(), 1500);
     };
 
-    const setCounts = (data) => {
-        if (counts.needed) counts.needed.textContent = `${data.needed} to buy`;
-        if (counts.inCart) counts.inCart.textContent = `${data.inCart} in the cart`;
-    };
+    const send = (form, body, rowId = null) => {
+        if (rowId) inFlight.set(rowId, (inFlight.get(rowId) || 0) + 1);
 
-    for (const form of document.querySelectorAll('form[data-toggle]')) {
-        const row = form.closest('[data-item]');
-        if (!row) continue;
-
-        form.addEventListener('submit', async (event) => {
-            event.preventDefault();
-
-            // Flipped before the request, not after it.
-            const wasBought = row.dataset.bought === 'true';
-            row.dataset.bought = wasBought ? 'false' : 'true';
-
-            try {
-                const response = await fetch(form.action, {
-                    method: 'POST',
-                    body: new FormData(form),
-                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                });
-
-                if (!response.ok) throw new Error(response.status);
-
-                setCounts(await response.json());
-            } catch {
-                // Put it back rather than leaving the screen claiming
-                // something that did not happen.
-                row.dataset.bought = wasBought ? 'true' : 'false';
-            }
+        const request = chain.then(async () => {
+            const response = await fetch(form.action, {
+                method: 'POST',
+                body,
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!response.ok) throw new Error(response.status);
+            return response.json();
         });
-    }
+
+        chain = request.catch(() => {});
+
+        return request
+            .finally(() => { if (rowId) inFlight.set(rowId, inFlight.get(rowId) - 1); })
+            .catch((error) => { fail(); throw error; });
+    };
+
+    // --------------------------------------------------------------- the DOM
+
+    const parse = (html) => {
+        const t = document.createElement('template');
+        t.innerHTML = html.trim();
+        return t.content.firstElementChild;
+    };
+
+    const rows = () => [...document.querySelectorAll('[data-pending-list] > li, [data-aisles] [data-item]')];
+
+    const refresh = () => {
+        const all = rows();
+        const bought = all.filter((r) => r.dataset.bought === 'true').length;
+
+        neededEl.textContent = `${all.length - bought} to buy`;
+        cartEl.textContent = `${bought} in the cart`;
+        cartEl.hidden = clearForm.hidden = bought === 0;
+        emptyEl.hidden = all.length > 0;
+
+        for (const section of aislesEl.querySelectorAll('[data-aisle]')) {
+            const count = section.querySelectorAll('[data-item]').length;
+            if (count === 0) section.remove();
+            else section.querySelector('[data-aisle-count]').textContent = count;
+        }
+    };
+
+    const sectionFor = (value) => {
+        const existing = aislesEl.querySelector(`[data-aisle="${CSS.escape(value)}"]`);
+        if (existing) return existing;
+
+        const meta = order.find((a) => a.value === value) || order[order.length - 1];
+        const section = sectionTemplate.content.firstElementChild.cloneNode(true);
+        section.dataset.aisle = meta.value;
+        section.querySelector('[data-aisle-label]').textContent = meta.label;
+
+        // In shop order: before the first aisle that comes after this one.
+        const rank = (v) => order.findIndex((a) => a.value === v);
+        const next = [...aislesEl.querySelectorAll('[data-aisle]')]
+            .find((s) => rank(s.dataset.aisle) > rank(meta.value));
+        aislesEl.insertBefore(section, next || null);
+
+        return section;
+    };
+
+    // Filed where the server would put it on a reload: still to buy before
+    // bought, then by name.
+    const place = (row, aisle) => {
+        const ul = sectionFor(aisle).querySelector('[data-aisle-list]');
+        const key = (r) => [r.dataset.bought === 'true' ? 1 : 0, r.dataset.name || ''];
+        const [rank, name] = key(row);
+
+        const before = [...ul.children].find((other) => {
+            if (other === row) return false;
+            const [otherRank, otherName] = key(other);
+            return otherRank > rank
+                || (otherRank === rank && otherName.localeCompare(name, undefined, { sensitivity: 'base' }) > 0);
+        });
+
+        ul.insertBefore(row, before || null);
+    };
+
+    const redraw = (row, html) => {
+        // Not while a later request for this row is out, and not under
+        // someone's thumb: redrawing closes whatever menu is open on it.
+        if (!html || !row.isConnected || inFlight.get(row.dataset.id) > 0 || row.querySelector('details[open]')) {
+            return;
+        }
+        const fresh = parse(html);
+        row.replaceWith(fresh);
+        window.groceryReasons?.(fresh);
+    };
+
+    const closeMenus = (form) => {
+        for (let d = form.closest('details'); d; d = d.parentElement?.closest('details')) d.open = false;
+    };
+
+    // --------------------------------------------------------------- actions
+
+    const actions = {
+        toggle(form, row, body) {
+            row.dataset.bought = row.dataset.bought === 'true' ? 'false' : 'true';
+            refresh();
+            send(form, body, row.dataset.id).then((data) => redraw(row, data.html), () => {});
+        },
+
+        remove(form, row, body) {
+            closeMenus(form);
+            row.remove();
+            refresh();
+            send(form, body).catch(() => {});
+        },
+
+        aisle(form, row, body) {
+            closeMenus(form);
+            place(row, form.elements.aisle.value);
+            refresh();
+            send(form, body, row.dataset.id).then((data) => redraw(row, data.html), () => {});
+        },
+
+        quantity(form, row, body) {
+            const quantity = form.elements.quantity.value.trim();
+            if (quantity !== '' && !Number.isFinite(Number(quantity))) {
+                form.elements.quantity.focus();
+                return;
+            }
+            const unit = form.elements.unit.value.trim();
+
+            closeMenus(form);
+            row.querySelector('[data-amount]').textContent = quantity === ''
+                ? '+ amount'
+                : `${Number(quantity)} ${unit}`.trim();
+            send(form, body, row.dataset.id).then((data) => redraw(row, data.html), () => {});
+        },
+
+        clear(form, row, body) {
+            for (const bought of rows().filter((r) => r.dataset.bought === 'true')) bought.remove();
+            refresh();
+            send(form, body).catch(() => {});
+        },
+
+        add(form, row, body) {
+            const field = form.elements.item_name;
+            const name = field.value.trim();
+            if (!name) return;
+
+            // A stand-in until the server has filed it, which also decides the
+            // aisle when none was picked.
+            const placeholder = document.createElement('li');
+            placeholder.dataset.bought = 'false';
+            placeholder.className = 'flex items-center gap-2 px-3 py-2 text-sm text-ink-400';
+            placeholder.innerHTML = '<span class="grid size-tap place-items-center">'
+                + '<span class="size-6 animate-pulse rounded-md border-2 border-ink-200"></span></span>'
+                + '<span class="min-w-0 flex-1 truncate font-medium text-ink-600"></span>'
+                + '<span class="shrink-0 pr-2 text-xs">Adding&hellip;</span>';
+            placeholder.children[1].textContent = name;
+            pendingList.appendChild(placeholder);
+
+            // Cleared straight away, so the next item can be typed while this
+            // one is still on its way.
+            field.value = '';
+            for (const radio of form.querySelectorAll('input[name="aisle"]')) radio.checked = false;
+            form.querySelector('details')?.removeAttribute('open');
+            refresh();
+
+            send(form, body).then((data) => {
+                placeholder.remove();
+                const fresh = parse(data.html);
+                place(fresh, data.aisle);
+                window.groceryReasons?.(fresh);
+                refresh();
+                document.dispatchEvent(new CustomEvent('grocery:added', { detail: name }));
+            }, () => {});
+        },
+    };
+
+    document.addEventListener('submit', (event) => {
+        const form = event.target;
+        const kind = form.matches('[data-toggle]') ? 'toggle' : form.dataset.async;
+        if (!actions[kind]) return;
+
+        event.preventDefault();
+        // Read before anything on screen changes: the add form clears itself.
+        const body = new FormData(form);
+        actions[kind](form, form.closest('[data-item]'), body);
+    });
 })();
 
 // The row menu opens downwards, which puts "Remove from list" below the fold
@@ -476,9 +477,12 @@
 // Measured on open rather than guessed from position in the list: which rows
 // are near the bottom depends on the height of the phone, how far the page is
 // scrolled, and how long the aisle is.
+//
+// Listened for on the document, in the capture phase because toggle does not
+// bubble, so rows added or redrawn after load are covered too.
 (() => {
     const flip = (details) => {
-        const menu = details.querySelector('[data-menu]');
+        const menu = details.querySelector(':scope > [data-menu]');
         if (!menu) return;
 
         // Reset first, or a menu flipped once stays flipped after scrolling.
@@ -495,11 +499,9 @@
         }
     };
 
-    for (const details of document.querySelectorAll('details:has([data-menu])')) {
-        details.addEventListener('toggle', () => {
-            if (details.open) flip(details);
-        });
-    }
+    document.addEventListener('toggle', (event) => {
+        if (event.target.matches?.('details') && event.target.open) flip(event.target);
+    }, true);
 })();
 </script>
 @endpush

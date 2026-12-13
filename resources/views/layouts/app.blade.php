@@ -94,6 +94,42 @@
         </div>
     </nav>
 
+    {{-- iOS Safari can leave a fixed element where it was positioned against
+         an older viewport: after the keyboard closes, or when the app comes
+         back from the background, the tab bar was seen stranded mid-screen
+         until the phone was turned, which forces a fresh layout. This forces
+         the same fresh layout at each of those moments instead. --}}
+    <script>
+    (() => {
+        const nav = document.querySelector('body > nav');
+        if (!nav) return;
+
+        let queued = false;
+        const relayout = () => {
+            if (queued) return;
+            queued = true;
+            requestAnimationFrame(() => {
+                queued = false;
+                nav.style.display = 'none';
+                void nav.offsetHeight;
+                nav.style.display = '';
+            });
+        };
+
+        // The keyboard closing shows up as the visual viewport growing back.
+        window.visualViewport?.addEventListener('resize', relayout);
+        window.addEventListener('orientationchange', relayout);
+        // Restored from the back-forward cache, or the app brought back.
+        window.addEventListener('pageshow', relayout);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') relayout();
+        });
+        // A field losing focus is the keyboard going away; it settles a
+        // moment later, so check again once it has.
+        document.addEventListener('focusout', () => { relayout(); setTimeout(relayout, 350); });
+    })();
+    </script>
+
     @stack('scripts')
 </body>
 </html>

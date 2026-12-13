@@ -36,8 +36,14 @@
     --color-ink-50: #f8faf8;
     --color-ink-100: #eef1ee;
     --color-ink-200: #dfe4df;
+    /* 300, 500 and 700 were used across the views but never defined, so
+       Tailwind generated nothing for them: borders fell back to the text
+       colour, and the grocery checkbox drew no outline at all. */
+    --color-ink-300: #bcc4bc;
     --color-ink-400: #9aa39a;
+    --color-ink-500: #7a847b;
     --color-ink-600: #5b655c;
+    --color-ink-700: #434c44;
     --color-ink-800: #2c332d;
     --color-ink-900: #1a1f1b;
 
