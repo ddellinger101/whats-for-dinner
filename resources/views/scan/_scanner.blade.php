@@ -4,7 +4,7 @@
 <div data-scanner class="group/scanner">
     <div class="relative aspect-[4/3] overflow-hidden rounded-2xl bg-ink-900 shadow-sm">
         {{-- playsinline and muted, or iOS opens the video full screen. --}}
-        <video data-scan-video playsinline muted autoplay class="size-full object-cover"></video>
+        <video data-scan-video playsinline muted autoplay class="absolute inset-0 size-full object-cover"></video>
 
         {{-- A guide for where the barcode goes. --}}
         <div class="pointer-events-none absolute inset-x-8 top-1/2 h-24 -translate-y-1/2 rounded-xl border-2 border-white/70

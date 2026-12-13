@@ -52,9 +52,59 @@ export function createScanner({ video, flash, onScan, onState }) {
         onScan({ code, format: BarcodeFormat[result.getBarcodeFormat()] });
     };
 
+    let stream = null;
+
+    // Frames actually arriving, not just a promise that resolved. A video
+    // can report it is playing and still show nothing.
+    const showingPicture = (ms) => new Promise((resolve) => {
+        const begun = Date.now();
+        const check = () => {
+            if (video.videoWidth > 0 && !video.paused && video.readyState >= 2) return resolve(true);
+            if (Date.now() - begun > ms) return resolve(false);
+            setTimeout(check, 100);
+        };
+        check();
+    });
+
+    // The camera is attached and played here rather than by zxing, which
+    // swallows a refused play() and reports success anyway: on an iPhone
+    // that was a black box saying "Point the camera at a barcode". iOS only
+    // plays a camera feed inline when the element is muted as a property,
+    // not just as an attribute, and sometimes only after a tap.
+    const play = async () => {
+        video.muted = true;
+        video.defaultMuted = true;
+        video.playsInline = true;
+        video.setAttribute('muted', '');
+        video.setAttribute('playsinline', '');
+        if (video.srcObject !== stream) video.srcObject = stream;
+
+        try {
+            await video.play();
+        } catch {
+            return false;
+        }
+
+        return showingPicture(2500);
+    };
+
+    const decode = async () => {
+        if (controls) return;
+        controls = await reader.decodeFromVideoElement(video, handle);
+    };
+
+    const run = async () => {
+        if (await play()) {
+            await decode();
+            onState?.('running');
+        } else {
+            onState?.('needs-tap');
+        }
+    };
+
     const start = async () => {
         wanted = true;
-        if (controls) return;
+        if (stream) return run();
 
         if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
             onState?.('unavailable');
@@ -64,23 +114,31 @@ export function createScanner({ video, flash, onScan, onState }) {
         onState?.('starting');
 
         try {
-            controls = await reader.decodeFromConstraints(
-                { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
-                video,
-                handle,
-            );
-            // Closed or backgrounded while permission was being asked.
-            if (!wanted) stopCamera();
-            else onState?.('running');
+            stream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            });
         } catch (error) {
-            controls = null;
+            stream = null;
             onState?.(error?.name === 'NotAllowedError' || error?.name === 'SecurityError' ? 'denied' : 'unavailable');
+            return;
         }
+
+        // Closed or backgrounded while permission was being asked.
+        if (!wanted) {
+            stopCamera();
+            return;
+        }
+
+        await run();
     };
 
     const stopCamera = () => {
         controls?.stop();
         controls = null;
+        stream?.getTracks().forEach((track) => track.stop());
+        stream = null;
+        video.srcObject = null;
     };
 
     const stop = () => {
@@ -96,7 +154,7 @@ export function createScanner({ video, flash, onScan, onState }) {
             stopCamera();
             wanted = keep;
             if (keep) onState?.('stopped');
-        } else if (wanted && !controls) {
+        } else if (wanted && !stream) {
             start();
         }
     });
@@ -109,6 +167,8 @@ export function createScanner({ video, flash, onScan, onState }) {
         pause: () => { paused = true; },
         resume: () => { paused = false; last = { code: null, at: 0 }; },
         get running() { return controls !== null; },
+        // A tap is what iOS sometimes needs before it will show the camera.
+        tap: () => start(),
     };
 }
 
@@ -125,6 +185,7 @@ export function mountScanner(root, { onCode }) {
         starting: 'Starting the camera…',
         running: 'Point the camera at a barcode',
         stopped: 'Camera off',
+        'needs-tap': 'Tap \u201cStart camera\u201d to show the picture',
         denied: 'Camera access was refused. Type the number under the barcode instead.',
         unavailable: 'No camera available here. Type the number under the barcode instead.',
     };
@@ -141,7 +202,7 @@ export function mountScanner(root, { onCode }) {
         },
     });
 
-    startButton.addEventListener('click', () => scanner.start());
+    startButton.addEventListener('click', () => scanner.tap());
 
     form.addEventListener('submit', (event) => {
         event.preventDefault();
