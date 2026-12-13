@@ -15,11 +15,15 @@ const FORMATS = [BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.EAN_13,
 const REPEAT_MS = 2000;
 
 export function createScanner({ video, flash, onScan, onState }) {
-    const hints = new Map([
-        [DecodeHintType.POSSIBLE_FORMATS, FORMATS],
-        [DecodeHintType.TRY_HARDER, true],
-    ]);
-    const reader = new BrowserMultiFormatOneDReader(hints, { delayBetweenScanAttempts: 80 });
+    // No TRY_HARDER: it makes zxing rotate the frame itself, which throws an
+    // error its own scan loop does not expect, and that loop then stops for
+    // good without a word. Rotation is done below instead.
+    const hints = new Map([[DecodeHintType.POSSIBLE_FORMATS, FORMATS]]);
+    const reader = new BrowserMultiFormatOneDReader(hints);
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    let frame = 0;
+    let timer = null;
 
     let controls = null;
     let wanted = false;
@@ -88,9 +92,58 @@ export function createScanner({ video, flash, onScan, onState }) {
         return showingPicture(2500);
     };
 
+    // One frame: the band across the middle where the guide box is, or every
+    // other frame the picture turned on its side, for a can held upright.
+    // Any failure is just a frame without a barcode in it; the loop carries
+    // on regardless, which zxing's own loop did not.
+    const scanFrame = () => {
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+
+        if (!width || !height || video.readyState < 2) return;
+
+        const sideways = frame++ % 2 === 1;
+        const scale = Math.min(1, 1280 / Math.max(width, height));
+
+        if (sideways) {
+            // The middle of the frame, rotated a quarter turn.
+            const side = Math.round(Math.min(width, height));
+            const sx = (width - side) / 2;
+            const sy = (height - side) / 2;
+            const out = Math.round(side * scale);
+            canvas.width = out;
+            canvas.height = out;
+            context.save();
+            context.translate(out / 2, out / 2);
+            context.rotate(Math.PI / 2);
+            context.drawImage(video, sx, sy, side, side, -out / 2, -out / 2, out, out);
+            context.restore();
+        } else {
+            const bandHeight = Math.round(height * 0.5);
+            const sy = Math.round((height - bandHeight) / 2);
+            canvas.width = Math.round(width * scale);
+            canvas.height = Math.round(bandHeight * scale);
+            context.drawImage(video, 0, sy, width, bandHeight, 0, 0, canvas.width, canvas.height);
+        }
+
+        try {
+            handle(reader.decodeFromCanvas(canvas));
+        } catch {
+            // Nothing readable in this frame.
+        }
+    };
+
     const decode = async () => {
         if (controls) return;
-        controls = await reader.decodeFromVideoElement(video, handle);
+
+        const loop = () => {
+            if (!controls) return;
+            scanFrame();
+            timer = setTimeout(loop, 90);
+        };
+
+        controls = { stop: () => { clearTimeout(timer); timer = null; } };
+        loop();
     };
 
     const run = async () => {
