@@ -125,6 +125,16 @@
                                         </li>
                                     @endforeach
                                 </ul>
+
+                                @if ($mealCarbs = $carbs->get($day->toDateString().'|'.$slot->value))
+                                    <p class="mt-1 text-xs text-ink-500"
+                                       title="Estimated from scanned products, one serving of each dish">
+                                        &asymp; {{ \App\Models\Product::formatAmount($mealCarbs['carbs']) }} g carbs each
+                                        @if ($mealCarbs['counted'] < $mealCarbs['total'])
+                                            <span class="text-ink-400">&middot; {{ $mealCarbs['counted'] }} of {{ $mealCarbs['total'] }} ingredients</span>
+                                        @endif
+                                    </p>
+                                @endif
                             @endif
 
                             {{-- Spec: holidays and guests break the rotation, so any

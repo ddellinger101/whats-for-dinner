@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\GroceryListItem;
 use App\Models\Ingredient;
 use App\Models\InventoryFlag;
+use App\Models\PantryEvent;
 use App\Models\Recipe;
 use App\Models\SimpleItem;
 use App\Support\IngredientLine;
@@ -56,33 +57,170 @@ class InventoryService
             $item->update(['ingredient_id' => $ingredient->id]);
         }
 
+        return $this->stock(
+            $ingredient,
+            $item->quantity === null ? null : (float) $item->quantity,
+            $item->unit,
+            $on,
+        );
+    }
+
+    /**
+     * Something came into the house: add it to whatever is already there.
+     *
+     * Shared by ticking a list line off and by scanning, so both stock the
+     * pantry the same way. A null quantity adds nothing to a known amount
+     * ("bought some more" is not a number), unless $amountUnknown says the
+     * total really is unknowable now — a scan in a unit that cannot be added
+     * to the one already there.
+     *
+     * $expiresOn is the date printed on the package, when someone typed it
+     * in; otherwise the ingredient's shelf life decides.
+     */
+    public function stock(
+        Ingredient $ingredient,
+        ?float $quantity,
+        ?string $unit,
+        ?Carbon $on = null,
+        ?Carbon $expiresOn = null,
+        ?string $barcode = null,
+        bool $amountUnknown = false,
+        ?string $note = null,
+    ): InventoryFlag {
         $on ??= Carbon::today();
         $existing = InventoryFlag::where('ingredient_id', $ingredient->id)->first();
 
         // Buying more of something already in stock adds to it rather than
         // replacing it, and pushes the expiry out to the newer purchase.
-        $quantity = match (true) {
-            $item->quantity === null => $existing?->quantity,
-            $existing?->quantity === null => (float) $item->quantity,
-            default => round((float) $existing->quantity + (float) $item->quantity, 3),
+        // Something marked gone is at zero, so a fresh purchase starts over.
+        $before = $existing?->has_stock ? $existing->quantity : null;
+        $total = match (true) {
+            $amountUnknown => null,
+            $quantity === null => $before,
+            $before === null => $quantity,
+            default => round((float) $before + $quantity, 3),
         };
 
-        return InventoryFlag::updateOrCreate(
+        $event = $this->recordEvent($ingredient, $existing, PantryEvent::PURCHASE, $quantity, $unit, $barcode, $note);
+
+        $flag = InventoryFlag::updateOrCreate(
             ['ingredient_id' => $ingredient->id],
             [
                 'has_stock' => true,
-                'quantity' => $quantity,
-                'unit' => $item->unit ?? $existing?->unit ?? $ingredient->default_unit,
+                'quantity' => $total,
+                'unit' => $unit ?? $existing?->unit ?? $ingredient->default_unit,
                 'acquired_on' => $on,
                 // Nothing for the spice rack, and nothing for the things this
                 // house always eats before they turn. Re-buying must not put a
                 // date back on what was deliberately cleared.
-                'expires_on' => $ingredient->tracksExpiry()
-                    ? $on->copy()->addDays($ingredient->shelf_life_days)
-                    : null,
+                'expires_on' => match (true) {
+                    $expiresOn !== null => $expiresOn,
+                    $ingredient->tracksExpiry() => $on->copy()->addDays($ingredient->shelf_life_days),
+                    default => null,
+                },
                 'last_updated' => now(),
             ],
         );
+
+        $flag->setRelation('lastEvent', $event);
+
+        return $flag;
+    }
+
+    /**
+     * Some of a scanned package was used at home.
+     *
+     * $amount is in the pantry's own unit; null with $allGone false means
+     * "used some, amount unknown", which records the use without inventing a
+     * number.
+     */
+    public function use(Ingredient $ingredient, ?float $amount, bool $allGone = false, ?string $barcode = null): ?InventoryFlag
+    {
+        $flag = InventoryFlag::where('ingredient_id', $ingredient->id)->first();
+
+        if (! $flag) {
+            return null;
+        }
+
+        $event = $this->recordEvent(
+            $ingredient,
+            $flag,
+            $allGone ? PantryEvent::DISCARD : PantryEvent::USED,
+            $allGone ? null : ($amount === null ? null : -$amount),
+            $flag->unit,
+            $barcode,
+        );
+
+        $allGone ? $this->markGone($flag) : $flag->consume($amount);
+
+        return $flag->refresh()->setRelation('lastEvent', $event);
+    }
+
+    /**
+     * Put the pantry back the way an event found it.
+     *
+     * Only the most recent change to an ingredient can be undone: restoring
+     * an older one would quietly throw away everything since.
+     */
+    public function undo(PantryEvent $event): ?InventoryFlag
+    {
+        if ($event->undone_at !== null) {
+            return InventoryFlag::where('ingredient_id', $event->ingredient_id)->first();
+        }
+
+        $later = PantryEvent::query()
+            ->where('ingredient_id', $event->ingredient_id)
+            ->whereNull('undone_at')
+            // Ids are time-ordered UUIDs, which still order two changes made
+            // within the same second.
+            ->where('id', '>', $event->id)
+            ->exists();
+
+        if ($later) {
+            return null;
+        }
+
+        $flag = InventoryFlag::where('ingredient_id', $event->ingredient_id)->first();
+
+        DB::transaction(function () use ($event, $flag) {
+            if ($event->had_stock_before === null) {
+                // There was no pantry row before this; take it away again.
+                $flag?->delete();
+            } elseif ($flag) {
+                $flag->update([
+                    'has_stock' => $event->had_stock_before,
+                    'quantity' => $event->quantity_before,
+                    'expires_on' => $event->expires_on_before,
+                    'last_updated' => now(),
+                ]);
+            }
+
+            $event->update(['undone_at' => now()]);
+        });
+
+        return $flag?->exists ? $flag->refresh() : null;
+    }
+
+    private function recordEvent(
+        Ingredient $ingredient,
+        ?InventoryFlag $before,
+        string $type,
+        ?float $delta,
+        ?string $unit,
+        ?string $barcode = null,
+        ?string $note = null,
+    ): PantryEvent {
+        return PantryEvent::create([
+            'ingredient_id' => $ingredient->id,
+            'barcode' => $barcode,
+            'event_type' => $type,
+            'delta_quantity' => $delta,
+            'unit' => $unit,
+            'quantity_before' => $before?->quantity === null ? null : (float) $before->quantity,
+            'had_stock_before' => $before?->has_stock,
+            'expires_on_before' => $before?->expires_on,
+            'note' => $note,
+        ]);
     }
 
     /**

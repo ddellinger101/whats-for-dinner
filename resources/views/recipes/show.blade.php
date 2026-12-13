@@ -114,6 +114,40 @@
                 <span class="text-xs text-ink-400">for {{ $recipe->base_servings }} servings</span>
             </div>
 
+            {{-- Carbs, from products scanned for these ingredients. Always says
+                 how much of the recipe it covers: a total that quietly skips
+                 the pasta would be worse than none. --}}
+            @if ($nutrition['total'] > 0)
+                @if ($nutrition['counted'] > 0)
+                    <details class="mt-1.5 rounded-xl bg-ink-50 px-3 py-2 text-sm">
+                        <summary class="cursor-pointer list-none">
+                            <span class="font-semibold text-ink-900">&asymp; {{ \App\Models\Product::formatAmount($nutrition['carbs']) }} g carbs</span>
+                            <span class="text-ink-600">per serving</span>
+                            @if ($nutrition['kcal'] !== null && $nutrition['counted'] === $nutrition['total'])
+                                <span class="text-ink-400">&middot; {{ $nutrition['kcal'] }} kcal</span>
+                            @endif
+                            <span class="block text-xs text-ink-400">
+                                @if ($nutrition['counted'] === $nutrition['total'])
+                                    From every measured ingredient.
+                                @else
+                                    From {{ $nutrition['counted'] }} of {{ $nutrition['total'] }} ingredients &mdash; tap to see which are missing.
+                                @endif
+                            </span>
+                        </summary>
+                        @if ($nutrition['missing'])
+                            <p class="mt-1.5 text-xs text-ink-600">
+                                Not counted: {{ implode(', ', $nutrition['missing']) }}.
+                                Scan a product for each of these (and check its nutrition) to fill the estimate in.
+                            </p>
+                        @endif
+                    </details>
+                @else
+                    <p class="mt-1.5 text-xs text-ink-400">
+                        No carb estimate yet. It appears once products for these ingredients have been scanned.
+                    </p>
+                @endif
+            @endif
+
             @if ($recipe->ingredients->isNotEmpty())
                 <ul class="mt-2 divide-y divide-ink-100 border-y border-ink-100">
                     @foreach ($recipe->ingredients as $ingredient)

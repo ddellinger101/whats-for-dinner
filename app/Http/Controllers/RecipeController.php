@@ -14,6 +14,7 @@ use App\Models\Recipe;
 use App\Services\Discovery\DiscoveredRecipeImporter;
 use App\Services\InventoryService;
 use App\Services\MealPlanner;
+use App\Services\Scanning\NutritionCalculator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -235,6 +236,7 @@ class RecipeController extends Controller
 
         return view('recipes.show', [
             'recipe' => $recipe,
+            'nutrition' => (new NutritionCalculator)->forRecipe($recipe),
             'ratings' => Rating::cases(),
         ]);
     }

@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="robots" content="noindex, nofollow">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', "What's For Dinner") &middot; What's For Dinner</title>
 
     <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('favicon-32.png') }}">

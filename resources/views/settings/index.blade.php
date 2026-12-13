@@ -216,6 +216,19 @@
         </button>
     </form>
 
+    {{-- ------------------------------------------------ Scanned products --}}
+    <a href="{{ route('products.index') }}"
+       class="mt-6 flex items-center justify-between gap-3 rounded-2xl border border-ink-200 bg-white p-5 shadow-sm
+              transition hover:border-brand-400">
+        <span>
+            <span class="block text-base font-semibold text-ink-900">Scanned products</span>
+            <span class="mt-1 block text-sm text-ink-600">
+                Everything you&rsquo;ve scanned, what it counts as, and its package size and nutrition.
+            </span>
+        </span>
+        <span class="text-ink-400" aria-hidden="true">&rsaquo;</span>
+    </a>
+
     <p class="mt-6 pb-2 text-center text-xs text-ink-400">
         <a href="{{ route('legal.privacy') }}" class="hover:text-brand-600">Privacy</a>
         <span class="px-1.5">&middot;</span>

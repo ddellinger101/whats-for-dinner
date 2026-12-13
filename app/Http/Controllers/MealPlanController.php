@@ -14,6 +14,7 @@ use App\Services\HouseholdSizeResolver;
 use App\Services\InventoryService;
 use App\Services\MealPlanner;
 use App\Services\RecipeSuggestionRanker;
+use App\Services\Scanning\NutritionCalculator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -51,6 +52,13 @@ class MealPlanController extends Controller
             'weekStart' => $weekStart,
             'days' => $days,
             'entries' => $entries,
+            // Carbs per person, from scanned products. Only meals with something
+            // to show are present.
+            'carbs' => (function () use ($entries) {
+                $calculator = new NutritionCalculator;
+
+                return $entries->map(fn (MealPlanEntry $e) => $calculator->forMeal($e->components))->filter();
+            })(),
             'slots' => MealSlot::ordered(),
             'today' => Carbon::today(),
             'settings' => HouseholdSetting::current(),

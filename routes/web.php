@@ -7,8 +7,10 @@ use App\Http\Controllers\GroceryController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\MealPlanController;
 use App\Http\Controllers\PantryController;
+use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RecipeController;
 use App\Http\Controllers\RecipeIngredientController;
+use App\Http\Controllers\ScanController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\SimpleItemController;
 use App\Http\Controllers\TonightController;
@@ -77,6 +79,20 @@ Route::middleware('auth')->group(function () {
 
     // A rough picture of what is in, feeding the suggestion ranker's use-up
     // boost alongside the week's use-by windows.
+    // Barcode scanning. Lookups go through the server so the USDA key stays
+    // private and each barcode is fetched from outside at most once.
+    Route::get('/products/lookup', [ProductController::class, 'lookup'])->name('products.lookup');
+    Route::post('/products', [ProductController::class, 'store'])->name('products.store');
+    Route::patch('/products/{product}', [ProductController::class, 'update'])->name('products.update');
+    Route::get('/settings/products', [ProductController::class, 'index'])->name('products.index');
+    Route::get('/settings/products/{product}/edit', [ProductController::class, 'edit'])->name('products.edit');
+
+    Route::get('/grocery/scan', [ScanController::class, 'shopping'])->name('grocery.scan');
+    Route::post('/grocery/scan/finish', [ScanController::class, 'finishShopping'])->name('grocery.scan.finish');
+    Route::get('/pantry/scan', [ScanController::class, 'pantry'])->name('pantry.scan');
+    Route::post('/pantry/scan/use', [ScanController::class, 'use'])->name('pantry.scan.use');
+    Route::post('/pantry/events/{event}/undo', [ScanController::class, 'undo'])->name('pantry.events.undo');
+
     Route::get('/pantry', [PantryController::class, 'index'])->name('pantry');
     Route::post('/pantry', [PantryController::class, 'store'])->name('pantry.store');
     Route::post('/pantry/{flag}', [PantryController::class, 'update'])->name('pantry.update');

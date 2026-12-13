@@ -55,4 +55,15 @@ return [
         'key' => env('SERPAPI_KEY'),
     ],
 
+    // Barcode lookups. Open Food Facts needs no key but asks for a contact in
+    // the User-Agent; kept in the environment because the repository is
+    // public. USDA is the fallback and is skipped when no key is set.
+    'openfoodfacts' => [
+        'contact' => env('OPEN_FOOD_FACTS_CONTACT'),
+    ],
+
+    'usda' => [
+        'key' => env('USDA_FDC_API_KEY'),
+    ],
+
 ];

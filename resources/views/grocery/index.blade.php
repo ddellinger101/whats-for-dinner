@@ -54,6 +54,14 @@
         </details>
     </form>
 
+    {{-- Barcode scanning: scan the trolley into the pantry and off this list. --}}
+    <a href="{{ route('grocery.scan') }}"
+       class="mt-3 flex min-h-tap items-center justify-center gap-2 rounded-xl border border-brand-200 bg-brand-50
+              px-4 text-sm font-semibold text-brand-700 transition hover:border-brand-400 active:scale-95">
+        @include('scan._icon')
+        Scan while shopping
+    </a>
+
     @if ($errors->any())
         <p class="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{{ $errors->first() }}</p>
     @endif
