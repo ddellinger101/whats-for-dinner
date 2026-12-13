@@ -17,6 +17,17 @@ export NVM_DIR="$HOME/.nvm"
 . "$NVM_DIR/nvm.sh"
 nvm use --delete-prefix v22.23.2 >/dev/null
 
+# The server's default `php` can be moved by a Cloudways update (it was found
+# at 8.2, which Laravel 13 refuses), and composer and artisan both run on
+# whatever `php` is first on the PATH. Pinned here so a deploy does not depend
+# on the server's default.
+PHP_BIN="/usr/bin/php8.3"
+SHIM_DIR="$HOME/.deploy-bin"
+mkdir -p "$SHIM_DIR"
+ln -sf "$PHP_BIN" "$SHIM_DIR/php"
+export PATH="$SHIM_DIR:$PATH"
+php -v | head -1
+
 echo "==> Fetching"
 git fetch --quiet origin
 git reset --hard origin/main
